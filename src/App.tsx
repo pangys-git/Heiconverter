@@ -15,9 +15,13 @@ import {
   Loader2,
   FileImage,
   Settings2,
-  Maximize2
+  Maximize2,
+  LayoutGrid,
+  Square,
+  FileArchive
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import JSZip from 'jszip';
 import { 
   convertHeicToStandard, 
   resizeImage, 
@@ -42,7 +46,9 @@ export default function App() {
   const [selectedFormat, setSelectedFormat] = useState<ImageFormat>('image/jpeg');
   const [selectedResize, setSelectedResize] = useState<ResizeOption>(RESIZE_PRESETS[0]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isZipping, setIsZipping] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [viewMode, setViewMode] = useState<'single' | 'grid'>('single');
 
   const activeFile = files[currentIndex];
 
@@ -166,6 +172,38 @@ export default function App() {
     setIsProcessing(false);
   };
 
+  const downloadAllAsZip = async () => {
+    const readyFiles = files.filter(f => f.status === 'complete' && f.convertedBlob);
+    if (readyFiles.length === 0) return;
+
+    setIsZipping(true);
+    try {
+      const zip = new JSZip();
+      const ext = selectedFormat.split('/')[1] === 'jpeg' ? 'jpg' : selectedFormat.split('/')[1];
+
+      readyFiles.forEach((file) => {
+        const nameWithoutExt = file.originalName.includes('.') 
+          ? file.originalName.substring(0, file.originalName.lastIndexOf('.'))
+          : file.originalName;
+        zip.file(`${nameWithoutExt}.${ext}`, file.convertedBlob!);
+      });
+
+      const content = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(content);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `converted_photos_${new Date().getTime()}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('ZIP error', err);
+    } finally {
+      setIsZipping(false);
+    }
+  };
+
   const downloadFile = (file: ProcessedFile) => {
     if (!file.convertedBlob) return;
     const url = URL.createObjectURL(file.convertedBlob);
@@ -202,6 +240,22 @@ export default function App() {
           </div>
         </div>
         <div className="flex items-center gap-3">
+          <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 mr-2">
+            <button 
+              onClick={() => setViewMode('single')}
+              className={`p-1 rounded transition-all ${viewMode === 'single' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+              title="Single View"
+            >
+              <Square className="w-4 h-4" />
+            </button>
+            <button 
+              onClick={() => setViewMode('grid')}
+              className={`p-1 rounded transition-all ${viewMode === 'grid' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}
+              title="Grid View"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
           <div className="hidden sm:block text-[10px] bg-slate-100 px-2 py-1 rounded border border-slate-200 text-slate-500 font-bold uppercase tracking-tight">
             v2.4.1 Stable
           </div>
@@ -234,102 +288,148 @@ export default function App() {
             </motion.div>
           ) : (
             <div className="flex-1 flex flex-col overflow-hidden">
-              {/* Viewer Stage */}
-              <div 
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={onDrop}
-                className="flex-1 bg-slate-200 rounded-xl border border-slate-300 relative flex flex-col items-center justify-center overflow-hidden p-6 shadow-inner"
-              >
-                <div className="w-full h-full bg-white rounded shadow-2xl overflow-hidden flex flex-col">
-                  {/* File Label Bar */}
-                  <div className="h-10 bg-slate-50 border-b border-slate-100 flex items-center px-4 justify-between shrink-0">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-tight">{activeFile?.originalName}</span>
-                    <div className="flex gap-2">
-                      <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-bold uppercase">HEIC SOURCE</span>
-                      {activeFile?.status === 'complete' && (
-                        <span className="text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded font-bold uppercase">PROCESSED</span>
-                      )}
-                    </div>
-                  </div>
-                  
-                  {/* Image Display */}
-                  <div className="flex-1 flex items-center justify-center bg-slate-100 bg-dot-pattern relative">
-                    <AnimatePresence mode="wait">
-                      {activeFile?.previewUrl ? (
-                        <motion.div
-                          key={activeFile.id}
-                          initial={{ opacity: 0, scale: 0.98 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 1.02 }}
-                          className="w-full h-full flex items-center justify-center p-8 overflow-auto scrollbar-hide"
-                        >
-                          <img
-                            src={activeFile.previewUrl}
-                            alt={activeFile.originalName}
-                            style={{ 
-                              transform: `scale(${zoom})`, 
-                              transition: 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                              cursor: zoom > 1 ? 'grab' : 'default'
-                            }}
-                            className="max-w-full max-h-full object-contain shadow-lg origin-center"
-                          />
-                        </motion.div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-3">
-                          <Loader2 className="w-8 h-8 animate-spin text-slate-400" />
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Rendering...</p>
+              {viewMode === 'single' ? (
+                <>
+                  {/* Viewer Stage */}
+                  <div 
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={onDrop}
+                    className="flex-1 bg-slate-200 rounded-xl border border-slate-300 relative flex flex-col items-center justify-center overflow-hidden p-6 shadow-inner"
+                  >
+                    <div className="w-full h-full bg-white rounded shadow-2xl overflow-hidden flex flex-col">
+                      {/* File Label Bar */}
+                      <div className="h-10 bg-slate-50 border-b border-slate-100 flex items-center px-4 justify-between shrink-0">
+                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-tight">{activeFile?.originalName}</span>
+                        <div className="flex gap-2">
+                          <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-bold uppercase">HEIC SOURCE</span>
+                          {activeFile?.status === 'complete' && (
+                            <span className="text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded font-bold uppercase">PROCESSED</span>
+                          )}
                         </div>
-                      )}
-                    </AnimatePresence>
+                      </div>
+                      
+                      {/* Image Display */}
+                      <div className="flex-1 flex items-center justify-center bg-slate-100 bg-dot-pattern relative">
+                        <AnimatePresence mode="wait">
+                          {activeFile?.previewUrl ? (
+                            <motion.div
+                              key={activeFile.id}
+                              initial={{ opacity: 0, scale: 0.98 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 1.02 }}
+                              className="w-full h-full flex items-center justify-center p-8 overflow-auto scrollbar-hide"
+                            >
+                              <img
+                                src={activeFile.previewUrl}
+                                alt={activeFile.originalName}
+                                style={{ 
+                                  transform: `scale(${zoom})`, 
+                                  transition: 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+                                  cursor: zoom > 1 ? 'grab' : 'default'
+                                }}
+                                className="max-w-full max-h-full object-contain shadow-lg origin-center"
+                              />
+                            </motion.div>
+                          ) : (
+                            <div className="flex flex-col items-center gap-3">
+                              <Loader2 className="w-8 h-8 animate-spin text-slate-400" />
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Rendering...</p>
+                            </div>
+                          )}
+                        </AnimatePresence>
 
-                    {/* Quick Nav Overlay */}
-                    <div className="absolute inset-x-4 flex items-center justify-between pointer-events-none opacity-0 hover:opacity-100 transition-opacity">
-                      <button 
-                        onClick={() => setCurrentIndex(prev => Math.max(0, prev - 1))}
-                        disabled={currentIndex === 0}
-                        className="p-3 rounded-full bg-black/50 text-white hover:bg-black/70 transition-all pointer-events-auto disabled:hidden"
-                      >
-                        <ChevronLeft className="w-5 h-5" />
-                      </button>
-                      <button 
-                        onClick={() => setCurrentIndex(prev => Math.min(files.length - 1, prev + 1))}
-                        disabled={currentIndex === files.length - 1}
-                        className="p-3 rounded-full bg-black/50 text-white hover:bg-black/70 transition-all pointer-events-auto disabled:hidden"
-                      >
-                        <ChevronRight className="w-5 h-5" />
-                      </button>
+                        {/* Quick Nav Overlay */}
+                        <div className="absolute inset-x-4 flex items-center justify-between pointer-events-none opacity-0 hover:opacity-100 transition-opacity">
+                          <button 
+                            onClick={() => setCurrentIndex(prev => Math.max(0, prev - 1))}
+                            disabled={currentIndex === 0}
+                            className="p-3 rounded-full bg-black/50 text-white hover:bg-black/70 transition-all pointer-events-auto disabled:hidden"
+                          >
+                            <ChevronLeft className="w-5 h-5" />
+                          </button>
+                          <button 
+                            onClick={() => setCurrentIndex(prev => Math.min(files.length - 1, prev + 1))}
+                            disabled={currentIndex === files.length - 1}
+                            className="p-3 rounded-full bg-black/50 text-white hover:bg-black/70 transition-all pointer-events-auto disabled:hidden"
+                          >
+                            <ChevronRight className="w-5 h-5" />
+                          </button>
+                        </div>
+
+                        <div className="absolute bottom-4 right-4 bg-black/60 text-white text-[10px] px-2 py-1 rounded backdrop-blur font-mono">
+                          {activeFile?.originalBlob.size ? (activeFile.originalBlob.size / (1024 * 1024)).toFixed(2) : '0'} MB
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="absolute bottom-4 right-4 bg-black/60 text-white text-[10px] px-2 py-1 rounded backdrop-blur font-mono">
-                      {activeFile?.originalBlob.size ? (activeFile.originalBlob.size / (1024 * 1024)).toFixed(2) : '0'} MB
+                    {/* Toolbar under image */}
+                    <div className="h-16 flex items-center justify-center gap-4 mt-4 shrink-0">
+                      <button 
+                        onClick={() => setZoom(prev => Math.min(prev + 0.5, 3))}
+                        className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95"
+                      >
+                        <Maximize2 className="w-4 h-4" />
+                      </button>
+                      <button 
+                        onClick={() => setZoom(prev => Math.max(prev - 0.5, 0.5))}
+                        className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95 text-lg font-bold"
+                      >
+                        &minus;
+                      </button>
+                      <div className="h-8 w-px bg-slate-300 mx-2"></div>
+                      <button 
+                        onClick={() => setZoom(1)}
+                        className="px-4 h-10 bg-white border border-slate-300 shadow-sm rounded-lg flex items-center gap-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-all active:scale-95"
+                      >
+                        <span>Zoom</span>
+                        <span className="bg-slate-100 px-1.5 rounded text-[10px] font-mono">{Math.round(zoom * 100)}%</span>
+                      </button>
                     </div>
                   </div>
+                </>
+              ) : (
+                <div className="flex-1 bg-slate-50 rounded-xl border border-slate-200 overflow-y-auto p-8 scrollbar-hide">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                    {files.map((file, idx) => (
+                      <div 
+                        key={file.id} 
+                        onClick={() => {
+                          setCurrentIndex(idx);
+                          setViewMode('single');
+                        }}
+                        className={`group relative bg-white rounded-2xl p-2 border-2 transition-all cursor-pointer hover:shadow-xl ${currentIndex === idx ? 'border-blue-500 ring-4 ring-blue-50' : 'border-transparent'}`}
+                      >
+                         <div className="aspect-square bg-slate-100 rounded-xl overflow-hidden mb-3">
+                           {file.previewUrl ? (
+                             <img src={file.previewUrl} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                           ) : (
+                             <div className="w-full h-full flex flex-col items-center justify-center text-slate-300">
+                               <Loader2 className="w-8 h-8 animate-spin mb-2" />
+                               <span className="text-[10px] font-bold uppercase tracking-widest">Loading</span>
+                             </div>
+                           )}
+                         </div>
+                         <div className="px-1">
+                           <p className="text-xs font-bold text-slate-700 truncate">{file.originalName}</p>
+                           <p className="text-[10px] text-slate-400 font-mono mt-0.5">{(file.originalBlob.size / (1024 * 1024)).toFixed(1)} MB</p>
+                         </div>
+                         
+                         {file.status === 'complete' && (
+                           <div className="absolute top-4 right-4 bg-emerald-500 text-white rounded-full p-1.5 shadow-lg">
+                             <Check className="w-4 h-4" />
+                           </div>
+                         )}
+                      </div>
+                    ))}
+                    
+                    <label className="aspect-square rounded-2xl border-2 border-dashed border-slate-300 flex flex-col items-center justify-center cursor-pointer hover:border-blue-400 hover:bg-white transition-colors group">
+                       <Upload className="w-6 h-6 text-slate-300 group-hover:text-blue-400 mb-2" />
+                       <span className="text-[10px] font-bold text-slate-400 group-hover:text-blue-500">ADD MORE</span>
+                       <input type="file" multiple accept=".heic,.jpg,.jpeg,.png" onChange={onFileSelect} className="hidden" />
+                    </label>
+                  </div>
                 </div>
-
-                {/* Toolbar under image */}
-                <div className="h-16 flex items-center justify-center gap-4 mt-4 shrink-0">
-                  <button 
-                    onClick={() => setZoom(prev => Math.min(prev + 0.5, 3))}
-                    className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95"
-                  >
-                    <Maximize2 className="w-4 h-4" />
-                  </button>
-                  <button 
-                    onClick={() => setZoom(prev => Math.max(prev - 0.5, 0.5))}
-                    className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95 text-lg font-bold"
-                  >
-                    &minus;
-                  </button>
-                  <div className="h-8 w-px bg-slate-300 mx-2"></div>
-                  <button 
-                    onClick={() => setZoom(1)}
-                    className="px-4 h-10 bg-white border border-slate-300 shadow-sm rounded-lg flex items-center gap-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-all active:scale-95"
-                  >
-                    <span>Zoom</span>
-                    <span className="bg-slate-100 px-1.5 rounded text-[10px] font-mono">{Math.round(zoom * 100)}%</span>
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Thumbnails Strip */}
               <div className="h-24 flex gap-3 overflow-x-auto py-4 px-1 scrollbar-hide shrink-0">
@@ -447,6 +547,18 @@ export default function App() {
                 {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ChevronRight className="w-4 h-4" />}
                 {isProcessing ? 'Processing...' : 'Run All Conversions'}
               </button>
+
+              {files.some(f => f.status === 'complete') && (
+                <button
+                  onClick={downloadAllAsZip}
+                  disabled={isZipping}
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg shadow-emerald-200 flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  {isZipping ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileArchive className="w-4 h-4" />}
+                  Download All (ZIP)
+                </button>
+              )}
+
               <button
                 onClick={() => setFiles([])}
                 className="w-full py-2.5 bg-white border border-slate-200 text-slate-600 rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-slate-50 transition-all"
