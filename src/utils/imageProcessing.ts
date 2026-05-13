@@ -39,11 +39,12 @@ export async function convertHeicToStandard(
 }
 
 /**
- * Resizes an image Blob to a specific width/height or scale
+ * Resizes an image Blob to a specific width/height or scale and re-encodes to a target format
  */
 export async function resizeImage(
   blob: Blob,
-  options: ResizeOption
+  options: ResizeOption,
+  targetFormat?: string
 ): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -83,7 +84,7 @@ export async function resizeImage(
             reject(new Error('Canvas toBlob failed'));
           }
         },
-        blob.type,
+        targetFormat || blob.type,
         0.9
       );
     };

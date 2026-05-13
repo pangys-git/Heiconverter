@@ -42,8 +42,14 @@ export default function App() {
   const [selectedFormat, setSelectedFormat] = useState<ImageFormat>('image/jpeg');
   const [selectedResize, setSelectedResize] = useState<ResizeOption>(RESIZE_PRESETS[0]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [zoom, setZoom] = useState(1);
 
   const activeFile = files[currentIndex];
+
+  // Reset zoom when switching files
+  useEffect(() => {
+    setZoom(1);
+  }, [currentIndex]);
 
   const handleFiles = useCallback(async (newFiles: File[]) => {
     const freshFiles: ProcessedFile[] = await Promise.all(
@@ -94,19 +100,30 @@ export default function App() {
 
   // Auto-convert HEIC to previewable format for selected file
   useEffect(() => {
+    let isMounted = true;
     if (activeFile && activeFile.originalName.toLowerCase().endsWith('.heic') && !activeFile.previewUrl) {
       const loadPreview = async () => {
         try {
-          const converted = await convertHeicToStandard(activeFile.originalBlob, 'image/jpeg');
-          const url = URL.createObjectURL(converted);
-          setFiles(prev => prev.map(f => f.id === activeFile.id ? { ...f, previewUrl: url } : f));
+          // Use heic2any with lower quality for fast preview
+          const result = await convertHeicToStandard(activeFile.originalBlob, 'image/jpeg');
+          // For preview, we don't need full quality
+          const resizedPreview = await resizeImage(result, { label: 'preview', width: 1200 }, 'image/jpeg');
+          const url = URL.createObjectURL(resizedPreview);
+          
+          if (isMounted) {
+            setFiles(prev => prev.map(f => f.id === activeFile.id ? { ...f, previewUrl: url } : f));
+          }
         } catch (err) {
           console.error('Preview error', err);
+          if (isMounted) {
+            setFiles(prev => prev.map(f => f.id === activeFile.id ? { ...f, status: 'error', error: 'Preview failed' } : f));
+          }
         }
       };
       loadPreview();
     }
-  }, [activeFile]);
+    return () => { isMounted = false; };
+  }, [activeFile?.id]);
 
   const processAll = async () => {
     setIsProcessing(true);
@@ -129,8 +146,8 @@ export default function App() {
           // For simple demo, we'll assume standard formats can be re-encoded by resize step
         }
 
-        // Always run through resize logic (it handles scale: 1 too)
-        const resized = await resizeImage(targetBlob, selectedResize);
+        // Always run through resize logic (it now handles format conversion via re-encoding)
+        const resized = await resizeImage(targetBlob, selectedResize, selectedFormat);
         
         setFiles(prev => prev.map((f, idx) => idx === i ? { 
           ...f, 
@@ -153,8 +170,11 @@ export default function App() {
     if (!file.convertedBlob) return;
     const url = URL.createObjectURL(file.convertedBlob);
     const a = document.createElement('a');
-    const ext = selectedFormat.split('/')[1];
-    const nameWithoutExt = file.originalName.substring(0, file.originalName.lastIndexOf('.'));
+    let ext = selectedFormat.split('/')[1];
+    if (ext === 'jpeg') ext = 'jpg';
+    const nameWithoutExt = file.originalName.includes('.') 
+      ? file.originalName.substring(0, file.originalName.lastIndexOf('.'))
+      : file.originalName;
     a.href = url;
     a.download = `${nameWithoutExt}_converted.${ext}`;
     document.body.appendChild(a);
@@ -215,7 +235,11 @@ export default function App() {
           ) : (
             <div className="flex-1 flex flex-col overflow-hidden">
               {/* Viewer Stage */}
-              <div className="flex-1 bg-slate-200 rounded-xl border border-slate-300 relative flex flex-col items-center justify-center overflow-hidden p-6 shadow-inner">
+              <div 
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={onDrop}
+                className="flex-1 bg-slate-200 rounded-xl border border-slate-300 relative flex flex-col items-center justify-center overflow-hidden p-6 shadow-inner"
+              >
                 <div className="w-full h-full bg-white rounded shadow-2xl overflow-hidden flex flex-col">
                   {/* File Label Bar */}
                   <div className="h-10 bg-slate-50 border-b border-slate-100 flex items-center px-4 justify-between shrink-0">
@@ -237,12 +261,17 @@ export default function App() {
                           initial={{ opacity: 0, scale: 0.98 }}
                           animate={{ opacity: 1, scale: 1 }}
                           exit={{ opacity: 0, scale: 1.02 }}
-                          className="w-full h-full flex items-center justify-center p-8"
+                          className="w-full h-full flex items-center justify-center p-8 overflow-auto scrollbar-hide"
                         >
                           <img
                             src={activeFile.previewUrl}
                             alt={activeFile.originalName}
-                            className="max-w-full max-h-full object-contain shadow-lg"
+                            style={{ 
+                              transform: `scale(${zoom})`, 
+                              transition: 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+                              cursor: zoom > 1 ? 'grab' : 'default'
+                            }}
+                            className="max-w-full max-h-full object-contain shadow-lg origin-center"
                           />
                         </motion.div>
                       ) : (
@@ -279,13 +308,25 @@ export default function App() {
 
                 {/* Toolbar under image */}
                 <div className="h-16 flex items-center justify-center gap-4 mt-4 shrink-0">
-                  <button className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all">
+                  <button 
+                    onClick={() => setZoom(prev => Math.min(prev + 0.5, 3))}
+                    className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95"
+                  >
                     <Maximize2 className="w-4 h-4" />
                   </button>
+                  <button 
+                    onClick={() => setZoom(prev => Math.max(prev - 0.5, 0.5))}
+                    className="w-10 h-10 rounded-full bg-white border border-slate-300 shadow-sm flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-600 transition-all active:scale-95 text-lg font-bold"
+                  >
+                    &minus;
+                  </button>
                   <div className="h-8 w-px bg-slate-300 mx-2"></div>
-                  <button className="px-4 h-10 bg-white border border-slate-300 shadow-sm rounded-lg flex items-center gap-2 text-sm font-medium text-slate-600 hover:bg-slate-50">
+                  <button 
+                    onClick={() => setZoom(1)}
+                    className="px-4 h-10 bg-white border border-slate-300 shadow-sm rounded-lg flex items-center gap-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-all active:scale-95"
+                  >
                     <span>Zoom</span>
-                    <span className="bg-slate-100 px-1.5 rounded text-[10px]">100%</span>
+                    <span className="bg-slate-100 px-1.5 rounded text-[10px] font-mono">{Math.round(zoom * 100)}%</span>
                   </button>
                 </div>
               </div>
@@ -421,10 +462,13 @@ export default function App() {
               <div className="w-8 h-8 rounded bg-slate-200 flex items-center justify-center shrink-0">
                 <FileImage className="w-4 h-4 text-slate-400" />
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-tight">Active Image</div>
-                <div className="text-[11px] text-slate-600 truncate font-medium">{activeFile?.originalName || 'No Selection'}</div>
-              </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-tight">Active Image</div>
+                        <div className="text-[11px] text-slate-600 truncate font-medium">
+                          {activeFile?.originalName || 'No Selection'}
+                          {activeFile?.status === 'error' && <span className="ml-2 text-red-500 font-bold">(!) {activeFile.error}</span>}
+                        </div>
+                      </div>
               {activeFile?.status === 'complete' && (
                 <button 
                   onClick={() => downloadFile(activeFile)}
